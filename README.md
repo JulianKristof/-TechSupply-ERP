@@ -1,98 +1,281 @@
-# ERP TechSupply Solutions — prototipo (Fase 3)
 
-Implementación del diseño descrito en `../TechSupply_Fases1-3_Diseno_e_Implementacion_v4.docx`
-(sección 10). Stack: **FastAPI + SQLAlchemy + PostgreSQL** (backend) y **React + Vite** (frontend).
+# TechSupply Solutions — Sistema ERP
 
-```
-techsupply_erp/
+Sistema de planificación de recursos empresariales (ERP) desarrollado para centralizar y automatizar los procesos operativos, administrativos y financieros de una distribuidora de componentes electrónicos y suministros informáticos.
+
+## Información académica
+
+- **Universidad:** Universidad Veracruzana
+- **Asignatura:** Diseño de Software
+- **Docente:** Oscar Pulido Prieto
+- **Versión:** 1.0
+- **Entrega:** Diciembre de 2026
+
+### Integrantes
+
+- Julián Kristof Márquez Morales
+- Angel Jesús Moreno Corona
+- Arturo Carrera Huerta
+- Samuel Maciel Villa
+
+## Objetivo
+
+Integrar los procesos empresariales mediante una plataforma centralizada que facilite la gestión de información, reduzca errores operativos y permita la toma de decisiones basada en datos.
+
+## Tecnologías utilizadas
+
+| Tecnología | Función |
+|---|---|
+| React | Interfaz de usuario |
+| Vite | Entorno de desarrollo frontend |
+| Python | Lógica de negocio |
+| FastAPI | API REST |
+| SQLAlchemy | Acceso a datos |
+| PostgreSQL | Base de datos relacional |
+| JWT | Autenticación |
+| Pytest | Pruebas automatizadas |
+| Swagger / OpenAPI | Documentación de la API |
+| Git y GitHub | Control de versiones |
+
+## Módulos del sistema
+
+- Gestión de datos maestros.
+- Compras y proveedores.
+- Inventario y almacenes.
+- Ventas y clientes.
+- Contabilidad.
+- Recursos humanos.
+- Reportes e indicadores.
+- Seguridad, auditoría y notificaciones.
+
+## Arquitectura del sistema
+
+El ERP utiliza una arquitectura monolítica modular, organizada en capas y documentada mediante el modelo arquitectónico 4+1.
+
+Flujo general:
+
+Frontend → API REST → Servicios de negocio → Acceso a datos → PostgreSQL.
+
+### Componentes reutilizables
+
+1. Autenticación y autorización.
+2. Búsqueda avanzada.
+3. Generación de reportes.
+4. Auditoría.
+5. Notificaciones.
+6. Validación de datos.
+7. Operaciones CRUD.
+
+## Estructura del proyecto
+
+```text
+TechSupply-ERP/
 ├── backend/
 │   ├── app/
-│   │   ├── shared/        # 7 componentes reutilizables: auth, search, reporting, audit,
-│   │   │                  # notifications, validation, crud
-│   │   ├── modules/       # inventario, compras, ventas, contabilidad, rrhh, reportes, seguridad
-│   │   ├── config.py      # configuración por variables de entorno (.env)
-│   │   ├── init_db.py     # esquema, roles, permisos, catálogo de cuentas y datos de demostración
-│   │   ├── worker.py      # cola en segundo plano (correos/SMS, reportes programados, avisos)
-│   │   └── main.py        # API REST
-│   └── tests/             # 48 pruebas (pytest) contra PostgreSQL
-└── frontend/              # interfaz React
+│   │   ├── modules/
+│   │   ├── shared/
+│   │   ├── config.py
+│   │   ├── database.py
+│   │   ├── init_db.py
+│   │   ├── worker.py
+│   │   └── main.py
+│   ├── tests/
+│   ├── .env.example
+│   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   ├── public/
+│   └── package.json
+├── scripts/
+├── .gitignore
+└── README.md
 ```
 
-## Requisitos
+## Requisitos de instalación
 
-- Python 3.11 o superior
-- PostgreSQL 14 o superior (solo los programas `initdb`, `pg_ctl` y `psql`; no hace falta configurar un servidor)
-- Node.js 20 o superior
+Entorno utilizado para la validación del proyecto:
 
-## Puesta en marcha rápida
+- Windows 11.
+- Procesador Intel.
+- Memoria RAM de 8 GB.
+- Almacenamiento disponible de 100 GB.
+- Python 3.12.
+- Node.js 22.x.
+- PostgreSQL 18.x.
+- Visual Studio Code.
+- Git.
 
-```bash
-./scripts/iniciar.sh      # base de datos + API (8000) + interfaz (5173)
+## Instalación y configuración en Windows
+
+### 1. Clonar el repositorio
+
+```powershell
+git clone https://github.com/JulianKristof/-TechSupply-ERP.git
+cd ./-TechSupply-ERP
 ```
 
-Abra <http://localhost:5173>. Para apagar la base de datos: `./scripts/db_detener.sh`.
+### 2. Configurar PostgreSQL
 
-## Base de datos propia
+Desde pgAdmin, utilizando una cuenta administradora, ejecutar individualmente las siguientes instrucciones si el usuario y las bases todavía no existen.
 
-El ERP usa **su propio servidor PostgreSQL**, independiente del PostgreSQL del sistema y de
-otros proyectos:
+```sql
+CREATE USER techsupply WITH PASSWORD 'TU_CLAVE_PRIVADA';
+CREATE DATABASE techsupply_erp OWNER techsupply;
+CREATE DATABASE techsupply_test OWNER techsupply;
+```
 
-- Datos en `basedatos/` (excluida de git), escucha solo en `127.0.0.1:5433`.
-- Usuario `techsupply`; bases `techsupply_erp` (desarrollo) y `techsupply_test` (pruebas).
-- `scripts/db_iniciar.sh` lo crea la primera vez (genera una contraseña aleatoria y escribe
-  `backend/.env` con `DATABASE_URL`, `TEST_DATABASE_URL` y `SECRET_KEY`) y lo inicia después.
-- No requiere permisos de administrador.
+Sustituir la contraseña de ejemplo por una contraseña propia.
 
-## Puesta en marcha manual
+La base de datos techsupply_test debe utilizarse exclusivamente para pruebas.
 
-1. `./scripts/db_iniciar.sh`
-2. Backend:
+### 3. Configurar el backend
 
-   ```bash
-   cd backend
-   python -m venv .venv && source .venv/bin/activate
-   pip install -r requirements.txt
-   python -m app.init_db --demo     # solo la primera vez
-   uvicorn app.main:app --port 8000
-   ```
-
-   Documentación interactiva de la API: <http://localhost:8000/api/docs>
-
-3. Frontend: `cd frontend && npm install && npm run dev` y abra <http://localhost:5173>.
-
-## Usuarios de demostración (etapa de pruebas)
-
-Todos usan la contraseña **`12345`** (`ADMIN_CONTRASENA` y `DEMO_CONTRASENA` en `backend/.env`).
-Se entra con el **puesto** (columna Usuario); ya dentro, el sistema muestra el nombre y el puesto de la persona.
-Ordenados por la cadena de mando:
-
-| Usuario | Nombre | Puesto | Rol |
-|---|---|---|---|
-| `director` | Samuel Maciel | Director general | Administrador |
-| `gerente` | Corona | Gerente general | Gerencia |
-| `compras` | Julian | Gerente de compras | Compras |
-| `contador` | Patricia Lozano | Contadora | Contador |
-| `rrhh` | Mónica Fuentes | Coordinadora de RR. HH. | RRHH |
-| `almacen` | Jorge Ramírez | Encargado de almacén | Almacen |
-| `ventas`, `ventas2` | Diana Torres, Óscar Herrera | Ejecutivos de ventas | Ventas |
-| `auxiliar` | Arturo | Auxiliar de almacén | Almacen |
-
-> **Antes del despliegue:** cambie todas las contraseñas y restablezca la política estricta en
-> `backend/.env` (`PASSWORD_MIN_LONGITUD=8`, `PASSWORD_POLITICA_ESTRICTA=true`). En esta etapa la
-> política está relajada para aceptar contraseñas como `12345`.
-
-## Pruebas
-
-```bash
+```powershell
 cd backend
-python -m pytest        # usa TEST_DATABASE_URL de backend/.env
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-La base de prueba se **borra y se vuelve a crear** en cada ejecución.
+El archivo .env debe configurarse con las credenciales correspondientes al servidor PostgreSQL.
 
-## Notas
+```ini
+DATABASE_URL=postgresql+psycopg://techsupply:TU_CLAVE@localhost:5432/techsupply_erp
+TEST_DATABASE_URL=postgresql+psycopg://techsupply:TU_CLAVE@localhost:5432/techsupply_test
+SECRET_KEY=TU_CLAVE_SECRETA_ALEATORIA
+ADMIN_CONTRASENA=TU_CLAVE_ADMINISTRADOR
+DEMO_CONTRASENA=TU_CLAVE_DEMO
+PASSWORD_MIN_LONGITUD=8
+PASSWORD_POLITICA_ESTRICTA=true
+```
 
-- Sin `SMTP_HOST` / `SMS_API_URL`, los correos y SMS se escriben en `backend/storage/*_simulados.log`.
-- La cola corre dentro de la API (`WORKER_HABILITADO=true`) o como proceso aparte: `python -m app.worker`.
-- En producción con HTTPS use `COOKIE_SEGURA=true` y una `SECRET_KEY` larga y aleatoria.
-- Para reiniciar la base de desarrollo: `python -m app.init_db --reset --demo` (borra todo).
+Generar una clave secreta aleatoria mediante:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Conservar las demás variables del archivo de configuración original.
+
+### 4. Inicializar la base de datos
+
+```powershell
+.\.venv\Scripts\python.exe -m app.init_db --demo
+```
+
+### 5. Iniciar FastAPI
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+### 6. Iniciar el frontend
+
+Abrir una segunda terminal desde la carpeta principal del proyecto.
+
+```powershell
+cd frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+### 7. Acceder al sistema
+
+| Servicio | Dirección |
+|---|---|
+| Sistema ERP | http://localhost:5173 |
+| Swagger | http://localhost:8000/api/docs |
+| OpenAPI | http://localhost:8000/api/openapi.json |
+| Estado del servidor | http://localhost:8000/api/salud |
+
+## Instalación en Linux
+
+El proyecto también incluye scripts para iniciar el entorno local desde Linux.
+
+```bash
+./scripts/iniciar.sh
+```
+
+Revisar las credenciales y variables de entorno generadas antes de utilizar el sistema.
+
+## Usuarios y roles
+
+| Usuario | Rol |
+|---|---|
+| director | Administrador |
+| gerente | Gerencia |
+| compras | Compras |
+| almacen | Almacén |
+| ventas | Ventas |
+| ventas2 | Ventas |
+| contador | Contabilidad |
+| rrhh | Recursos humanos |
+| auxiliar | Almacén |
+
+Las contraseñas iniciales se establecen mediante las variables de entorno al inicializar los usuarios. No deben publicarse en el repositorio.
+
+## Pruebas automatizadas
+
+El sistema cuenta con pruebas de autenticación, componentes reutilizables, integración y reglas de negocio.
+
+Desde la carpeta backend:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pytest-cov
+.\.venv\Scripts\python.exe -m pytest -v --cov=app --cov-report=term-missing --cov-report=html --cov-report=xml
+```
+
+**Advertencia:** verificar previamente que TEST_DATABASE_URL apunte exclusivamente a la base de pruebas, porque pytest elimina y recrea sus tablas.
+
+### Resultados de validación
+
+| Indicador | Resultado |
+|---|---:|
+| Pruebas ejecutadas | 48 |
+| Pruebas aprobadas | 48 |
+| Pruebas fallidas | 0 |
+| Cobertura de líneas del backend | 90.25% |
+| Tiempo de ejecución | 27.56 segundos |
+| Cobertura mínima solicitada | 70% |
+| Tablas relacionales | 36 |
+| Rutas de API REST | 66 |
+| Operaciones HTTP | 98 |
+
+Resultados correspondientes a la ejecución local documentada del proyecto.
+
+## Documentación
+
+Los entregables del proyecto son:
+
+1. Documentación arquitectónica (SRS, SAD y UML).
+2. Manual técnico.
+3. Manual de usuario.
+4. Pruebas y validación.
+5. Especificación OpenAPI.
+6. Esquema de la base de datos.
+7. Presentación ejecutiva.
+
+## Seguridad y buenas prácticas
+
+- Protección de credenciales mediante variables de entorno.
+- Autenticación mediante JWT.
+- Control de acceso basado en roles y permisos.
+- Validación centralizada de datos.
+- Auditoría de operaciones.
+- Transacciones para proteger la integridad de los datos.
+- Separación de las bases de desarrollo y pruebas.
+- Exclusión de archivos privados mediante .gitignore.
+
+Para un despliegue en producción se requiere configurar HTTPS, contraseñas seguras, respaldos periódicos y los servicios externos correspondientes.
+
+## Alcance y mejoras futuras
+
+El sistema integra los principales procesos empresariales definidos para el proyecto académico.
+
+Se consideran mejoras futuras la integración logística externa, el soporte fiscal completo, el control presupuestario avanzado y la validación de rendimiento bajo la carga objetivo.
+
+## Estado del proyecto
+
+Versión académica para entrega final.
+
+Desarrollado como parte de la asignatura Diseño de Software de la Universidad Veracruzana.
