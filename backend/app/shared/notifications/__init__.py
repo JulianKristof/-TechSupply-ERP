@@ -134,7 +134,7 @@ class NotificationService(INotificationService):
         self.canales: dict[str, Canal] = {CANAL_EMAIL: CanalEmail(), CANAL_SMS: CanalSms()}
 
     # ----------------------------------------------------------------- envío
-    def _resolver_destinatarios(self, db: Session, destinatarios: Iterable[Any]) -> list[Usuario]:
+    def resolver_destinatarios(self, db: Session, destinatarios: Iterable[Any]) -> list[Usuario]:
         ids: set[int] = set()
         roles: set[str] = set()
         for d in destinatarios:
@@ -144,8 +144,10 @@ class NotificationService(INotificationService):
                 ids.add(d.id)
             elif isinstance(d, str) and d.startswith("rol:"):
                 roles.add(d[4:])
-            elif isinstance(d, str) and d.startswith("usuario:"):
+            elif isinstance(d, str) and d.startswith("usuario:") and d[8:].isdigit():
                 ids.add(int(d[8:]))
+            else:
+                log.warning("Destinatario de notificación no válido; se omite: %r", d)
         if not ids and not roles:
             return []
         consulta = select(Usuario).join(Rol).where(Usuario.activo.is_(True))
@@ -167,7 +169,7 @@ class NotificationService(INotificationService):
         canales = set(canales or plantilla.canales.split(","))
         asunto = plantilla.asunto.format_map(_Formato(datos))
         cuerpo = plantilla.cuerpo.format_map(_Formato(datos))
-        usuarios = self._resolver_destinatarios(db, destinatarios)
+        usuarios = self.resolver_destinatarios(db, destinatarios)
         for u in usuarios:
             if CANAL_APP in canales:
                 db.add(Notificacion(usuario_id=u.id, evento=evento, titulo=asunto, mensaje=cuerpo,
