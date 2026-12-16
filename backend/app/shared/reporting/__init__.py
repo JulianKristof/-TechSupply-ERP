@@ -29,7 +29,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from app.config import settings
 from app.database import Base, SessionLocal
 from app.shared.auth import auth_service
-from app.shared.auth.models import Usuario
+from app.shared.auth.models import Rol, Usuario
 from app.shared.errores import ErrorCampo, ErrorValidacion, NoEncontrado, SinPermiso
 from app.shared.notifications import notificaciones
 from app.shared.search import Filtro, SearchService
@@ -408,45 +408,98 @@ class ReportService(IReportService):
         if formato not in EXPORTADORES:
             raise ErrorValidacion(errores=[ErrorCampo("formato", "FORMATO_INVALIDO", "Use pdf, xlsx o csv.")])
         self.resolver_parametros(d, parametros)  # valida
+        destinatarios = self.validar_destinatarios(db, destinatarios)
         prog = ReporteProgramado(reporte_id=id_reporte, parametros=parametros, formato=formato,
-                                 frecuencia=frecuencia, destinatarios=list(destinatarios or []),
+                                 frecuencia=frecuencia, destinatarios=destinatarios,
                                  proximo_envio=datetime.now(timezone.utc) + FRECUENCIAS[frecuencia],
                                  creado_por=usuario.id if usuario else None)
         db.add(prog)
         db.commit()
         return prog
 
+    def validar_destinatarios(self, db: Session, destinatarios: list | None) -> list:
+        """Acepta id de usuario (int), "usuario:<id>" o "rol:<Nombre>", y solo si existen y están activos."""
+        validos, errores = [], []
+        for i, d in enumerate(destinatarios or []):
+            campo = f"destinatarios[{i}]"
+            usuario_id = None
+            if isinstance(d, int) and not isinstance(d, bool):
+                usuario_id = d
+            elif isinstance(d, str) and d.startswith("usuario:") and d[8:].isdigit():
+                usuario_id = int(d[8:])
+            elif isinstance(d, str) and d.startswith("rol:"):
+                if db.scalar(select(Rol.id).where(Rol.nombre == d[4:], Rol.activo.is_(True))) is None:
+                    errores.append(ErrorCampo(campo, "ROL_INEXISTENTE", f"El rol «{d[4:]}» no existe."))
+                    continue
+                validos.append(d)
+                continue
+            else:
+                errores.append(ErrorCampo(campo, "DESTINATARIO_INVALIDO",
+                                          'Use el id de un usuario, "usuario:<id>" o "rol:<Nombre>".'))
+                continue
+            u = db.get(Usuario, usuario_id)
+            if u is None or not u.activo:
+                errores.append(ErrorCampo(campo, "USUARIO_INEXISTENTE", f"El usuario {usuario_id} no existe."))
+                continue
+            validos.append(usuario_id)
+        if errores:
+            raise ErrorValidacion("Destinatarios no válidos", errores)
+        return validos
+
     def ejecutar_programados(self, db: Session) -> int:
+        """Ejecuta las programaciones vencidas.
+
+        Cada programación corre dentro de su propio punto de guardado: si una falla, se registra
+        el error y las demás continúan (una programación defectuosa no detiene la cola).
+        """
         ahora = datetime.now(timezone.utc)
         pendientes = list(db.scalars(select(ReporteProgramado).where(
             ReporteProgramado.activo.is_(True), ReporteProgramado.proximo_envio <= ahora
         ).with_for_update(skip_locked=True)))
         for prog in pendientes:
-            d = self.definiciones.get(prog.reporte_id)
-            archivo = ArchivoReporte(reporte_id=prog.reporte_id, usuario_id=prog.creado_por, formato=prog.formato,
-                                     parametros=prog.parametros,
-                                     nombre_archivo=self.nombre_archivo(prog.reporte_id, prog.formato))
             try:
-                contenido = self.generar(db, prog.reporte_id, prog.parametros, prog.formato)
-                settings.storage_dir.mkdir(parents=True, exist_ok=True)
-                ruta = settings.storage_dir / f"{uuid.uuid4().hex}.{prog.formato}"
-                ruta.write_bytes(contenido)
-                archivo.ruta, archivo.estado = str(ruta), "LISTO"
-            except Exception as exc:
-                archivo.estado, archivo.error = "ERROR", str(exc)[:1000]
-            archivo.terminado_en = ahora
-            db.add(archivo)
-            db.flush()
-            notificaciones.notificar(db, "reporte_listo", prog.destinatarios, {
-                "reporte": d.nombre if d else prog.reporte_id,
-                "estado": "listo para descargar" if archivo.estado == "LISTO" else "con error",
-                "enlace": f"/reportes?archivo={archivo.id}",
-            })
+                with db.begin_nested():
+                    self._ejecutar_programado(db, prog, ahora)
+            except Exception:
+                log.exception("No se pudo ejecutar la programación %s", prog.id)
             while prog.proximo_envio <= ahora:
                 prog.proximo_envio += FRECUENCIAS[prog.frecuencia]
         db.commit()
         return len(pendientes)
 
+    def _ejecutar_programado(self, db: Session, prog: ReporteProgramado, ahora: datetime) -> None:
+        d = self.definiciones.get(prog.reporte_id)
+        ruta, estado, error = None, "LISTO", None
+        try:
+            with db.begin_nested():  # un error SQL del reporte no invalida el resto de la transacción
+                contenido = self.generar(db, prog.reporte_id, prog.parametros, prog.formato)
+            settings.storage_dir.mkdir(parents=True, exist_ok=True)
+            ruta = settings.storage_dir / f"{uuid.uuid4().hex}.{prog.formato}"
+            ruta.write_bytes(contenido)
+        except Exception as exc:
+            estado, error = "ERROR", str(exc)[:1000]
+
+        # Solo reciben el reporte los destinatarios cuyo rol está autorizado para consultarlo.
+        destinatarios = [u for u in notificaciones.resolver_destinatarios(db, prog.destinatarios)
+                         if d is not None and self.autorizado(u, d)]
+        # Cada destinatario recibe su propio registro (apunta al mismo archivo), de modo que lo ve
+        # en su lista de reportes y puede descargarlo. El creador conserva el suyo.
+        propietarios = list(dict.fromkeys([prog.creado_por, *(u.id for u in destinatarios)]))
+        archivos = {}
+        for usuario_id in propietarios:
+            archivo = ArchivoReporte(reporte_id=prog.reporte_id, usuario_id=usuario_id, formato=prog.formato,
+                                     parametros=prog.parametros, estado=estado, error=error,
+                                     ruta=str(ruta) if ruta else None, terminado_en=ahora,
+                                     nombre_archivo=self.nombre_archivo(prog.reporte_id, prog.formato))
+            db.add(archivo)
+            archivos[usuario_id] = archivo
+        db.flush()
+        for u in destinatarios:
+            notificaciones.notificar(db, "reporte_listo", [u], {
+                "reporte": d.nombre,
+                "estado": "listo para descargar" if estado == "LISTO" else "con error",
+                "enlace": f"/reportes?archivo={archivos[u.id].id}",
+            })
 
 reportes = ReportService()
 

@@ -243,3 +243,52 @@ def test_reportes_programados(client, h):
         assert archivo.estado == "LISTO" and archivo.formato == "xlsx"
         prog = db.scalar(select(ReporteProgramado))
         assert prog.proximo_envio.timestamp() > time.time()
+
+
+def test_programacion_rechaza_destinatarios_invalidos(client, h):
+    for malo in ("usuario:abc", "rol:NoExiste", "cualquier-cosa", 999999):
+        r = client.post("/api/reportes/programados", json={"reporte_id": "ventas_por_cliente", "frecuencia": "DIARIA",
+                                                           "destinatarios": [malo]}, headers=h("gerente"))
+        assert r.status_code == 400, (malo, r.text)
+        assert r.json()["errores"][0]["campo"] == "destinatarios[0]"
+
+
+def test_programacion_defectuosa_no_detiene_la_cola(client, h):
+    """Una programación con destinatarios corruptos en la BD no impide ejecutar las demás."""
+    r = client.post("/api/reportes/programados", json={"reporte_id": "ventas_por_cliente", "frecuencia": "DIARIA",
+                                                       "formato": "csv"}, headers=h("gerente"))
+    assert r.status_code == 201, r.text
+    buena = r.json()["id"]
+    with SessionLocal() as db:
+        db.execute(text("UPDATE reporte_programado SET activo = false WHERE id <> :id"), {"id": buena})
+        mala = ReporteProgramado(reporte_id="no_existe", parametros={}, formato="csv", frecuencia="DIARIA",
+                                 destinatarios=["usuario:abc"], proximo_envio=text("now() - interval '1 minute'"))
+        db.add(mala)
+        db.execute(text("UPDATE reporte_programado SET proximo_envio = now() - interval '1 minute' WHERE id = :id"),
+                   {"id": buena})
+        db.commit()
+        assert reportes.ejecutar_programados(db) == 2
+        for prog in db.scalars(select(ReporteProgramado).where(ReporteProgramado.id.in_([buena, mala.id]))):
+            assert prog.proximo_envio.timestamp() > time.time()  # ninguna queda atascada
+        mala.activo = False
+        db.commit()
+
+
+def test_destinatarios_de_programacion_descargan_el_reporte(client, h):
+    r = client.post("/api/reportes/programados", json={"reporte_id": "ventas_por_cliente", "frecuencia": "DIARIA",
+                                                       "formato": "csv", "destinatarios": ["rol:Ventas"]},
+                    headers=h("gerente"))
+    assert r.status_code == 201, r.text
+    with SessionLocal() as db:
+        db.execute(text("UPDATE reporte_programado SET activo = false WHERE id <> :id"), {"id": r.json()["id"]})
+        db.execute(text("UPDATE reporte_programado SET proximo_envio = now() - interval '1 minute' WHERE id = :id"),
+                   {"id": r.json()["id"]})
+        db.commit()
+        assert reportes.ejecutar_programados(db) == 1
+    archivos = client.get("/api/reportes/archivos", headers=h("ventas")).json()
+    assert archivos and archivos[0]["estado"] == "LISTO"
+    d = client.get(f"/api/reportes/archivos/{archivos[0]['id']}", headers=h("ventas"))
+    assert d.status_code == 200 and d.headers["content-type"].startswith("text/csv")
+    avisos = client.get("/api/notificaciones", headers=h("ventas")).json()
+    assert any(n["evento"] == "reporte_listo" and f"archivo={archivos[0]['id']}" in (n["enlace"] or "")
+               for n in avisos)
